@@ -1,0 +1,83 @@
+services:
+  gitlab:
+    image: gitlab/gitlab-ce:latest
+    container_name: gitlab
+    restart: unless-stopped
+    environment:
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'http://gitlab.local'
+        gitlab_rails['gitlab_shell_ssh_port'] = 2222
+        gitlab_rails['gitlab_default_projects_features_builds'] = false
+        puma['worker_processes'] = 2
+        sidekiq['concurrency'] = 5
+        prometheus_monitoring['enable'] = false
+    ports:
+      - "80:80"
+      - "2222:22"
+    volumes:
+      - gitlab-config:/etc/gitlab
+      - gitlab-logs:/var/log/gitlab
+      - gitlab-data:/var/opt/gitlab
+    networks:
+      - stack-network
+    shm_size: '256m'
+
+  vault:
+    image: hashicorp/vault:latest
+    container_name: vault
+    restart: unless-stopped
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: "${VAULT_DEV_ROOT_TOKEN_ID}"
+      VAULT_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"
+      VAULT_ADDR: "http://0.0.0.0:8200"
+    ports:
+      - "8200:8200"
+    cap_add:
+      - IPC_LOCK
+    networks:
+      - stack-network
+    command: "server -dev -dev-root-token-id=${VAULT_DEV_ROOT_TOKEN_ID}"
+  cloudbees-server:
+    image: cloudbees/cbflow-server:latest
+    container_name: cloudbees-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+      - "8443:8443"
+    environment:
+      - CBF_SERVER_ADMIN_PASSWORD=${CLOUDBEES_ADMIN_PASSWORD}
+    volumes:
+      - cloudbees_data:/opt/cloudbees/server/data
+      # - cloudbees_plugins:/opt/cloudbees/server/plugins
+    networks:
+      - devops-network
+    depends_on:
+      - vault
+      - gitlab
+
+  cloudbees-agent:
+    image: cloudbees/cbflow-agent:latest
+    container_name: cloudbees-agent
+    restart: unless-stopped
+    environment:
+      - CBF_SERVER_HOST=cloudbees-server
+      - CBF_AGENT_NAME=local-agent
+    volumes:
+      # - agent_workspace:/opt/cloudbees/agent/workspace
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - devops-network
+    depends_on:
+      - cloudbees-server
+
+networks:
+  devops-network:
+    driver: bridge
+
+volumes:
+  gitlab_config:
+  gitlab_logs:
+  gitlab_data:
+  cloudbees_data:
+  # cloudbees_plugins:
+  # agent_workspace:
